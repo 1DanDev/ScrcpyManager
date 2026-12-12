@@ -57,69 +57,84 @@ $options=[ordered]@{
     '--show-touches'='Mostrar pulsaciones'
     '--no-control'='Solo visualizacion'
 }
+# One session per physical device; transport is recorded separately.
 $sessions=@{}
-function SelectDevice {
-$ids = @(Devices)
-if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(Devices) }
-if (!$ids.Count) { return $false }
-for ($i=0; $i -lt $ids.Count; $i++) {
-    $id=$ids[$i]
-    $name=(adb -s $id shell getprop ro.product.model | Out-String).Trim()
-    $transport = if (IsNetwork $id) { 'Wi-Fi' } else { 'USB' }
-    Write-Host "$($i+1). $name [$transport | $id]"
+function Get-DeviceSession($serial) {
+    if (!$sessions.ContainsKey($serial)) { return $null }
+    $entry=$sessions[$serial]
+    if (!$entry.Process -or $entry.Process.HasExited) {
+        $sessions.Remove($serial)
+        return $null
+    }
+    return $entry
 }
-$choice = '1'
-if ($ids.Count -gt 1) { $choice=Read-Host 'Selecciona telefono y tipo de conexion' }
-if ($choice -notmatch '^\d{1,5}$' -or [int]$choice -lt 1 -or [int]$choice -gt $ids.Count) { return $false }
-$script:device=$ids[([int]$choice)-1]
-$script:key=Identity $script:device
-if (!$script:key) { return $false }
-$script:model=(adb -s $script:device shell getprop ro.product.model | Out-String).Trim()
-# Preserve last known Wi-Fi address even when using USB.
-$script:endpoint=''
-if ($profiles.ContainsKey($script:key)) { $script:endpoint=[string]$profiles[$script:key].endpoint }
-if (IsNetwork $script:device) { $script:endpoint=$script:device }
-else {
-    # If Wi-Fi already exists for this phone, honor the USB selection.
-    $wifiIds = @(Devices | Where-Object { (IsNetwork $_) -and (Identity $_) -eq $script:key })
-    if ($wifiIds.Count -gt 0) {
-        if ($wifiIds -contains $script:endpoint) {
-            # Keep the previously known address.
-        } else { $script:endpoint=$wifiIds[0] }
-        Write-Host 'Conexion USB seleccionada. Se mantendra el cable.'
-    } else {
-        $net=adb -s $script:device shell ip -4 addr show wlan0 | Out-String
-        if ($net -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/') {
-            $ep=$Matches[1]+':5555'
-            if ((Read-Host "Cambiar de USB a Wi-Fi en red de confianza ($ep)? [s/N]") -eq 's') {
-                adb -s $script:device tcpip 5555 | Out-Host
-                Start-Sleep -Seconds 2
-                adb connect $ep | Out-Host
-                if (@(Devices) -contains $ep -and (Identity $ep) -eq $script:key) { $script:device=$ep; $script:endpoint=$ep }
-                else {
-                    adb disconnect $ep | Out-Host
-                    if (@(Devices) -notcontains $script:device) { throw 'Conexion fallida. Reconecta USB.' }
-                    Write-Warning 'Wi-Fi no disponible. Se usara USB.'
+function SelectDevice([switch]$AllowCancel) {
+    $ids=@(Devices)
+    if (!$ids.Count) {
+        $null=Read-Host 'Conecta un telefono, autoriza ADB y pulsa Enter para actualizar'
+        $ids=@(Devices)
+    }
+    if (!$ids.Count) { return $null }
+    for ($i=0; $i -lt $ids.Count; $i++) {
+        $id=$ids[$i]
+        $name=(adb -s $id shell getprop ro.product.model | Out-String).Trim()
+        $transport=if (IsNetwork $id) { 'Wi-Fi' } else { 'USB' }
+        Write-Host "$($i+1). $name [$transport | $id]"
+    }
+    $choice='1'
+    if ($ids.Count -gt 1 -or $AllowCancel) {
+        $prompt=if ($AllowCancel) { 'Selecciona telefono y conexion (Enter para cancelar)' } else { 'Selecciona telefono y conexion' }
+        $choice=Read-Host $prompt
+    }
+    if ($choice -notmatch '^\d{1,5}$' -or [int]$choice -lt 1 -or [int]$choice -gt $ids.Count) { return $null }
+    $selectedDevice=$ids[([int]$choice)-1]
+    $selectedKey=Identity $selectedDevice
+    if (!$selectedKey) { Write-Warning 'No se pudo verificar el serial.'; return $null }
+    $selectedModel=(adb -s $selectedDevice shell getprop ro.product.model | Out-String).Trim()
+    $selectedEndpoint=''
+    if ($profiles.ContainsKey($selectedKey)) { $selectedEndpoint=[string]$profiles[$selectedKey].endpoint }
+    if (IsNetwork $selectedDevice) { $selectedEndpoint=$selectedDevice }
+    else {
+        $wifiIds=@(Devices | Where-Object { (IsNetwork $_) -and (Identity $_) -eq $selectedKey })
+        if ($wifiIds.Count -gt 0) {
+            if ($wifiIds -notcontains $selectedEndpoint) { $selectedEndpoint=$wifiIds[0] }
+            Write-Host 'Conexion USB seleccionada. Se mantendra el cable.'
+        } elseif (!(Get-DeviceSession $selectedKey)) {
+            $net=adb -s $selectedDevice shell ip -4 addr show wlan0 | Out-String
+            if ($net -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/') {
+                $ep=$Matches[1]+':5555'
+                if ((Read-Host "Cambiar de USB a Wi-Fi en red de confianza ($ep)? [s/N]") -eq 's') {
+                    adb -s $selectedDevice tcpip 5555 | Out-Host
+                    Start-Sleep -Seconds 2
+                    adb connect $ep | Out-Host
+                    if (@(Devices) -contains $ep -and (Identity $ep) -eq $selectedKey) { $selectedDevice=$ep; $selectedEndpoint=$ep }
+                    else {
+                        adb disconnect $ep | Out-Host
+                        if (@(Devices) -notcontains $selectedDevice) { Write-Warning 'Conexion fallida. Reconecta USB.'; return $null }
+                        Write-Warning 'Wi-Fi no disponible. Se usara USB.'
+                    }
                 }
             }
         }
     }
+    return [pscustomobject]@{ Device=$selectedDevice; Key=$selectedKey; Model=$selectedModel; Endpoint=$selectedEndpoint }
 }
-
-return $true
+function Set-Selection($selection) {
+    $script:device=$selection.Device
+    $script:key=$selection.Key
+    $script:model=$selection.Model
+    $script:endpoint=$selection.Endpoint
+    $script:active=@('--window-borderless'); $script:extra=@(); $script:fps=60
+    if ($profiles.ContainsKey($script:key)) {
+        $p=$profiles[$script:key]
+        $script:active=@($p.options | Where-Object { $options.Contains($_) })
+        $script:extra=@($p.extra | Where-Object { $_ })
+        if ([int]$p.fps -gt 0) { $script:fps=[int]$p.fps }
+    }
 }
-function LoadProfile {
-$script:active=@('--window-borderless'); $script:extra=@(); $script:fps=60
-if ($profiles.ContainsKey($key)) {
-    $p=$profiles[$key]
-    $script:active=@($p.options | Where-Object { $options.Contains($_) })
-    $script:extra=@($p.extra | Where-Object { $_ })
-    if ([int]$p.fps -gt 0) { $script:fps=[int]$p.fps }
-}
-$script:session=$sessions[$key]
-}
-if (!(SelectDevice)) { throw 'No hay dispositivo seleccionado.' }
-LoadProfile
+$initial=SelectDevice
+if (!$initial) { throw 'No hay dispositivo seleccionado.' }
+Set-Selection $initial
 Save
 $hotkeyProcess=$null
 $hotkeyStatus='Pendientes de iniciar'
@@ -156,49 +171,78 @@ function Start-ManagedHotkeys {
         $script:hotkeyStatus='Error: '+$_.Exception.Message
     }
 }
-function StopSession {
-    if ($script:session -and !$script:session.HasExited) {
-        if ($script:session.CloseMainWindow()) { $null=$script:session.WaitForExit(2000) }
-        if (!$script:session.HasExited) { Stop-Process -InputObject $script:session; $script:session.WaitForExit() }
-    }
-    $script:session=$null
-    $sessions.Remove($key)
+function StopSession($serial) {
+    $entry=Get-DeviceSession $serial
+    if (!$entry) { return }
+    $proc=$entry.Process
+    if ($proc.CloseMainWindow()) { $null=$proc.WaitForExit(2000) }
+    if (!$proc.HasExited) { Stop-Process -InputObject $proc; $null=$proc.WaitForExit(2000) }
+    if (!$proc.HasExited) { throw 'No se pudo cerrar la sesion.' }
+    $sessions.Remove($serial)
 }
 function Arguments {
-    @('-s',$device,'--window-title=RichiSoft Scrcpy','--shortcut-mod=lalt',"--max-fps=$fps") + @($active) + @($extra)
+    $transport=if (IsNetwork $device) { 'Wi-Fi' } else { 'USB' }
+    $safeModel=$model -replace '[\x00-\x1f"]','_'
+    $safeKey=$key -replace '[^a-zA-Z0-9_-]','_'
+    $title="RichiSoft Scrcpy | $safeModel | $transport | $safeKey"
+    @('-s',$device,"--window-title=$title",'--shortcut-mod=lalt',"--max-fps=$fps") + @($active) + @($extra)
 }
 $keys=@($options.Keys)
 try {
     while ($true) {
         Clear-Host
-        Write-Host "RICHISOFT - SCRCPY MANAGER v1.2" -ForegroundColor Cyan
+        Write-Host "RICHISOFT - SCRCPY MANAGER v2.0-preview" -ForegroundColor Cyan
         Write-Host "$model | $device | FPS $fps"
         if ($hotkeyProcess -and $hotkeyProcess.HasExited) { $hotkeyStatus='AutoHotkey se cerro. Pulsa E para reintentar.' }
         Write-Host "Hotkeys: $hotkeyStatus" -ForegroundColor Cyan
-        if ($session -and !$session.HasExited) { Write-Host 'Sesion activa' -ForegroundColor Green }
+        foreach ($serial in @($sessions.Keys)) { $null=Get-DeviceSession $serial }
+        $current=Get-DeviceSession $key
+        Write-Host "Sesiones activas: $($sessions.Count)"
+        if ($current) {
+            Write-Host "Sesion del dispositivo: $($current.Device)" -ForegroundColor Green
+            if ($current.Device -ne $device) { Write-Host 'E cambia el transporte de esta sesion; las otras no se cierran.' -ForegroundColor Yellow }
+        }
         for ($i=0;$i -lt $keys.Count;$i++) {
             $k=$keys[$i]; $mark=if ($active -contains $k) {'X'} else {' '}
             Write-Host "$($i+1). [$mark] $($options[$k]) ($k)"
         }
         Write-Host 'E Abrir/aplicar | C Cerrar | F FPS | A Argumento | R Limpiar extras'
-        Write-Host 'D Cambiar dispositivo | G Guardar | H Hotkeys | M Manual | + / - Volumen | O / P Pantalla | Q Salir'
+        Write-Host 'D Cambiar dispositivo | L Sesiones | G Guardar | H Hotkeys | M Manual | + / - Volumen | O / P Pantalla | Q Salir'
         Write-Host ('scrcpy '+((Arguments) -join ' '))
         $op=(Read-Host 'Opcion').ToUpper()
         switch ($op) {
             'E' {
-                StopSession
-                Start-ManagedHotkeys
-                $argsLine=((Arguments) | ForEach-Object { '"'+$_+'"' }) -join ' '
-                $session=Start-Process (Get-Command scrcpy.exe).Source -ArgumentList $argsLine -PassThru
-                $sessions[$key]=$session
-                Save
+                try {
+                    if ((@(Devices) -notcontains $device) -or (Identity $device) -ne $key) {
+                        throw 'La conexion seleccionada ya no corresponde al telefono. Usa D.'
+                    }
+                    StopSession $key
+                    Start-ManagedHotkeys
+                    $argsLine=((Arguments) | ForEach-Object { '"'+$_+'"' }) -join ' '
+                    $proc=Start-Process (Get-Command scrcpy.exe).Source -ArgumentList $argsLine -PassThru
+                    $sessions[$key]=[pscustomobject]@{ Process=$proc; Device=$device; Model=$model }
+                    Save
+                } catch { Write-Warning $_.Exception.Message; $null=Read-Host 'Enter' }
             }
             'D' {
                 Save
-                $old=@($device,$key,$model,$endpoint)
-                if (SelectDevice) { LoadProfile } else { $device=$old[0]; $key=$old[1]; $model=$old[2]; $endpoint=$old[3] }
+                try {
+                    $selection=SelectDevice -AllowCancel
+                    if ($selection) { Set-Selection $selection; Save }
+                } catch { Write-Warning $_.Exception.Message; $null=Read-Host 'Enter' }
             }
-            'C' { StopSession }
+            'L' {
+                foreach ($serial in @($sessions.Keys)) {
+                    $entry=Get-DeviceSession $serial
+                    if ($entry) { Write-Host "$($entry.Model) | $($entry.Device) | PID $($entry.Process.Id)" }
+                }
+                if (!$sessions.Count) { Write-Host 'No hay sesiones activas.' }
+                $null=Read-Host 'Enter'
+            }
+            'C' {
+                try { StopSession $key }
+                catch { Write-Warning $_.Exception.Message; $null=Read-Host 'Enter' }
+            }
             'F' { $v=Read-Host 'FPS'; if ($v -match '^\d{1,3}$' -and [int]$v -in (1..240)) { $fps=[int]$v } }
             'A' {
                 Write-Host 'Ejemplos: --window-width=400, --video-codec=h264, --crop=ANCHO:ALTO:X:Y'
@@ -238,8 +282,9 @@ try {
         }
     }
 } finally {
-    foreach ($proc in @($sessions.Values)) {
-        if ($proc -and !$proc.HasExited) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }
+    foreach ($serial in @($sessions.Keys)) {
+        try { StopSession $serial }
+        catch { Write-Warning $_.Exception.Message }
     }
     if ($hotkeyProcess -and !$hotkeyProcess.HasExited) { Stop-Process -InputObject $hotkeyProcess -ErrorAction SilentlyContinue }
 }
