@@ -29,11 +29,17 @@ foreach ($p in $packages) {
     $installed = ($LASTEXITCODE -eq 0)
     if (!$installed -and $p.Optional) {
         Write-Warning 'AutoHotkey no se instalo. No se omitira la verificacion de hash.'
-        & winget show --id $p.Id --exact --source winget --versions
-        $version = Read-Host 'Version 2 alternativa (Enter para omitir)'
-        if ($version -match '^2\.\d+\.\d+$') {
+        $versions = @(& winget show --id $p.Id --exact --source winget --versions | ForEach-Object {
+            if ($_ -match '^\s*(2\.\d+\.\d+)\s*$') { $Matches[1] }
+        } | Sort-Object { [version]$_ } -Descending | Select-Object -Unique)
+        # Skip the newest version, already attempted above.
+        foreach ($version in @($versions | Select-Object -Skip 1 -First 3)) {
+            Write-Host "Intentando AutoHotkey $version automaticamente..."
             & winget @installArgs --version $version
-            $installed = ($LASTEXITCODE -eq 0)
+            if ($LASTEXITCODE -eq 0) {
+                $installed = $true
+                break
+            }
         }
     }
     if (!$installed) {
