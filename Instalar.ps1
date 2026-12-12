@@ -15,8 +15,16 @@ foreach ($p in $packages) {
         exit 1
     }
     if (!(Get-Command winget -ErrorAction SilentlyContinue)) { Write-Host 'Instala App Installer o las dependencias manualmente.'; exit 1 }
-    & winget install --id $p.Id --exact
-    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & winget install --id $p.Id --exact --source winget
+    if ($LASTEXITCODE -ne 0) {
+        if ($p.Id -eq 'AutoHotkey.AutoHotkey') {
+            Write-Warning 'AutoHotkey no se instalo. No se omitira la verificacion de hash.'
+            Write-Host 'Descarga oficial: https://www.autohotkey.com/'
+            Write-Host 'El gestor continuara sin hotkeys personalizados.'
+            continue
+        }
+        exit 1
+    }
     $changed = $true
 }
 if ($changed) { Write-Host 'Cierra esta ventana y vuelve a abrir Iniciar.bat para actualizar PATH.'; exit 1 }
