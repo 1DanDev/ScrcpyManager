@@ -14,9 +14,29 @@ function Devices {
     @(adb devices | ForEach-Object { if ($_ -match '^(\S+)\s+device\s*$') { $Matches[1] } })
 }
 function Identity($id) {
-    (adb -s $id shell getprop ro.serialno | Out-String).Trim()
+    try {
+        $serial = (adb -s $id shell getprop ro.serialno | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $serial -and $serial -notmatch '[\s:]|^unknown$') { return $serial }
+    } catch {}
+    return ''
 }
 function IsNetwork($id) { $id -match ':\d+$|_adb-tls-connect\._tcp' }
+function UniqueDevices {
+    $known = [ordered]@{}
+    foreach ($id in @(Devices)) {
+        $serial = Identity $id
+        if (!$serial) {
+            # An unverified identity must never be merged with another device.
+            $known["unverified:$id"] = $id
+            continue
+        }
+        $group = "serial:$serial"
+        if (!$known.Contains($group) -or ((IsNetwork $id) -and !(IsNetwork $known[$group]))) {
+            $known[$group] = $id
+        }
+    }
+    foreach ($id in $known.Values) { $id }
+}
 function Save {
     $profiles[$key] = @{ model=$model; endpoint=$endpoint; fps=$fps; options=@($active); extra=@($extra) }
     $profiles | ConvertTo-Json -Depth 6 | Set-Content "$config.tmp" -Encoding UTF8
@@ -39,13 +59,14 @@ foreach ($p in @($profiles.GetEnumerator())) {
         Write-Warning 'La IP guardada pertenece a otro dispositivo.'
     }
 }
-$ids = @(Devices)
-if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(Devices) }
+$ids = @(UniqueDevices)
+if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(UniqueDevices) }
 if (!$ids.Count) { throw 'No hay telefonos autorizados.' }
 for ($i=0; $i -lt $ids.Count; $i++) {
     $id=$ids[$i]
     $name=(adb -s $id shell getprop ro.product.model | Out-String).Trim()
-    Write-Host "$($i+1). $name [$id]"
+    $transport = if (IsNetwork $id) { 'Wi-Fi' } else { 'USB' }
+    Write-Host "$($i+1). $name [$transport | $id]"
 }
 $choice = '1'
 if ($ids.Count -gt 1) { $choice=Read-Host 'Selecciona telefono' }
