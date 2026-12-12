@@ -1,41 +1,108 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
+#ErrorStdOut
 Persistent()
 CoordMode("Mouse", "Screen")
+SetTitleMatchMode(3)
+
+DragButton := ""
+DragWindow := 0
+DragStart := 0
+StartX := 0
+StartY := 0
+WindowX := 0
+WindowY := 0
+WindowW := 0
+WindowH := 0
+
 SetTimer(RoundWindows, 1000)
+if A_Args.Length >= 1
+    FileAppend("READY " A_AhkVersion, A_Args[1], "UTF-8")
+
+ScrcpyUnderMouse() {
+    MouseGetPos(,, &hwnd)
+    if !hwnd
+        return 0
+    try {
+        root := DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr")
+        if root
+            hwnd := root
+        if WinGetProcessName("ahk_id " hwnd) = "scrcpy.exe" && WinGetTitle("ahk_id " hwnd) = "RichiSoft Scrcpy"
+            return hwnd
+    } catch {
+        return 0
+    }
+    return 0
+}
+
 RoundWindows() {
     for hwnd in WinGetList("RichiSoft Scrcpy ahk_exe scrcpy.exe") {
-        if WinGetTitle("ahk_id " hwnd) != "RichiSoft Scrcpy"
-            continue
-        try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 33, "Int*", 3, "UInt", 4, "Int")
+        try {
+            preference := 3
+            DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 33, "Int*", &preference, "UInt", 4, "Int")
+        } catch {
+            ; DWM rounding is optional.
+        }
     }
 }
-IsScrcpy() {
-    MouseGetPos(,, &hwnd)
-    try return WinGetProcessName("ahk_id " hwnd) = "scrcpy.exe" && WinGetTitle("ahk_id " hwnd) = "RichiSoft Scrcpy"
-    catch
-        return false
-}
-#HotIf IsScrcpy()
-<!LButton::{
-    MouseGetPos(&mx, &my, &hwnd)
-    WinGetPos(&wx, &wy,,, "ahk_id " hwnd)
-    while GetKeyState("LButton", "P") {
-        MouseGetPos(&nx, &ny)
-        try WinMove(wx+nx-mx, wy+ny-my,,, "ahk_id " hwnd)
-        Sleep(15)
-    }
-}
-<!RButton::{
-    MouseGetPos(&mx, &my, &hwnd)
-    WinGetPos(&wx, &wy, &ww, &wh, "ahk_id " hwnd)
-    if wh = 0
+
+BeginDrag(button) {
+    global DragButton, DragWindow, DragStart, StartX, StartY, WindowX, WindowY, WindowW, WindowH
+    if DragButton != ""
         return
-    while GetKeyState("RButton", "P") {
-        MouseGetPos(&nx, &ny)
-        width := Max(180, ww+nx-mx)
-        try WinMove(wx, wy, width, Round(width*wh/ww), "ahk_id " hwnd)
-        Sleep(15)
+    hwnd := ScrcpyUnderMouse()
+    if !hwnd
+        return
+    try {
+        if WinGetMinMax("ahk_id " hwnd) != 0
+            return
+        MouseGetPos(&StartX, &StartY)
+        WinGetPos(&WindowX, &WindowY, &WindowW, &WindowH, "ahk_id " hwnd)
+        if WindowW <= 0 || WindowH <= 0
+            return
+        DragWindow := hwnd
+        DragStart := A_TickCount
+        DragButton := button
+        SetTimer(UpdateDrag, 15)
+    } catch {
+        EndDrag()
     }
 }
+
+UpdateDrag() {
+    global DragButton, DragWindow, DragStart, StartX, StartY, WindowX, WindowY, WindowW, WindowH
+    if DragButton = "" || A_TickCount - DragStart > 30000 {
+        EndDrag()
+        return
+    }
+    try {
+        MouseGetPos(&mx, &my)
+        dx := mx - StartX
+        dy := my - StartY
+        if DragButton = "LButton" {
+            WinMove(WindowX + dx, WindowY + dy,,, "ahk_id " DragWindow)
+        } else {
+            delta := Abs(dx) >= Abs(dy * WindowW / WindowH) ? dx : dy * WindowW / WindowH
+            width := Max(180, Round(WindowW + delta))
+            WinMove(WindowX, WindowY, width, Round(width * WindowH / WindowW), "ahk_id " DragWindow)
+        }
+    } catch {
+        EndDrag()
+    }
+}
+
+EndDrag() {
+    global DragButton, DragWindow
+    SetTimer(UpdateDrag, 0)
+    DragButton := ""
+    DragWindow := 0
+}
+
+#HotIf ScrcpyUnderMouse() && DragButton = ""
+!LButton::BeginDrag("LButton")
+!RButton::BeginDrag("RButton")
+#HotIf DragButton = "LButton"
+*LButton Up::EndDrag()
+#HotIf DragButton = "RButton"
+*RButton Up::EndDrag()
 #HotIf
