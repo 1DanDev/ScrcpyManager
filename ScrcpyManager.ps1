@@ -1,6 +1,7 @@
 # RichiSoft Scrcpy Manager v1.2
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. (Join-Path $root 'AutoHotkeyTools.ps1')
 $config = Join-Path $root 'config.json'
 $profiles = @{}
 if (Test-Path $config) {
@@ -125,13 +126,14 @@ try {
             'E' {
                 StopSession
                 if (!$hotkeysStarted) {
-                    $ahk=Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe'
+                    $ahk=Find-AhkV2
                     $path=Join-Path $root 'Hotkeys.ahk'
-                    try {
-                        if (Test-Path $ahk) { Start-Process $ahk -ArgumentList ('"'+$path+'"') }
-                        else { Start-Process $path }
-                        $hotkeysStarted=$true
-                    } catch { Write-Warning 'AutoHotkey no disponible.' }
+                    if ($ahk) {
+                        try {
+                            Start-Process -FilePath $ahk -ArgumentList ('"'+$path+'"')
+                            $hotkeysStarted=$true
+                        } catch { Write-Warning 'No se pudieron iniciar los hotkeys.' }
+                    } else { Write-Warning 'AutoHotkey v2 no disponible.' }
                 }
                 $argsLine=((Arguments) | ForEach-Object { '"'+$_+'"' }) -join ' '
                 $session=Start-Process (Get-Command scrcpy.exe).Source -ArgumentList $argsLine -PassThru
