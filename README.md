@@ -4,7 +4,7 @@
 RichiSoft - Gestor interactivo de dispositivos Android mediante ADB y scrcpy.
 
 ## Instalación
-Clona o descarga el repositorio en una carpeta nueva. Ejecuta Iniciar.bat. El instalador ofrece instalar dependencias faltantes mediante winget. Si instala alguna, cierra la terminal y vuelve a abrir el lanzador para actualizar PATH. AutoHotkey v2 es opcional.
+Clona o descarga el repositorio en una carpeta nueva. Ejecuta Iniciar.bat. ADB y scrcpy se instalan mediante winget si faltan. Si se instala alguno, cierra la terminal y vuelve a abrir el lanzador para actualizar PATH. AutoHotkey v2 es opcional: se reutiliza una instalación detectada o se descarga automáticamente la versión estable 2.0 del repositorio oficial de AutoHotkey, en formato ZIP portable, verificando SHA256 contra el digest de GitHub antes de extraer. Si falta el digest o no coincide, se cancela la descarga y el gestor continúa sin hotkeys personalizados. No se prueban versiones antiguas ni se modifican asociaciones de archivos. El ejecutable portable se guarda en `%LOCALAPPDATA%\RichiSoft\ScrcpyManager\AutoHotkey` y se reutiliza en futuras sesiones sin descargarlo de nuevo.
 
 ## Uso
 Conecta el teléfono por USB, habilita depuración USB y acepta la autorización. Usa una red privada de confianza. El gestor detecta el modelo, ofrece activar ADB TCP/IP y verifica el serial. Guarda la última IPv4 para reconectar si sigue disponible. Pulsa E para abrir scrcpy o aplicar cambios, C para cerrar, A para argumentos adicionales, G para guardar y Q para salir. Audio habilitado y sin recorte por defecto. Los parámetros de inicio requieren reiniciar la ventana mediante E.
