@@ -47,11 +47,21 @@ function Install-AhkPortable {
         $zip = Join-Path $temp $name
         Write-Host "Descargando AutoHotkey $version portable desde GitHub oficial..."
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 120
-        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+        # Use .NET directly: works without the Get-FileHash cmdlet.
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $stream = [System.IO.File]::OpenRead($zip)
+            try {
+                $actual = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+            } finally { $stream.Dispose() }
+        } finally { $sha256.Dispose() }
+        if ($actual -ne $expected) {
             throw 'SHA256 no coincide con el publicado por GitHub. Archivo rechazado.'
         }
         $extract = Join-Path $temp 'extracted'
-        Expand-Archive -LiteralPath $zip -DestinationPath $extract
+        # Avoid depending on the PowerShell archive module as well.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
         $exe = if ([Environment]::Is64BitOperatingSystem) { 'AutoHotkey64.exe' } else { 'AutoHotkey32.exe' }
         $binary = Join-Path $extract $exe
         if (!(Test-Path -LiteralPath $binary -PathType Leaf) -or (Get-Item -LiteralPath $binary).VersionInfo.FileMajorPart -ne 2) {
