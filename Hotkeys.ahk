@@ -3,7 +3,7 @@
 #ErrorStdOut
 Persistent()
 CoordMode("Mouse", "Screen")
-SetTitleMatchMode(3)
+SetTitleMatchMode(1)
 
 DragButton := ""
 DragWindow := 0
@@ -27,7 +27,8 @@ ScrcpyUnderMouse() {
         root := DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr")
         if root
             hwnd := root
-        if WinGetProcessName("ahk_id " hwnd) = "scrcpy.exe" && WinGetTitle("ahk_id " hwnd) = "RichiSoft Scrcpy"
+        title := WinGetTitle("ahk_id " hwnd)
+        if WinGetProcessName("ahk_id " hwnd) = "scrcpy.exe" && IsManagedTitle(title)
             return hwnd
     } catch {
         return 0
@@ -35,9 +36,15 @@ ScrcpyUnderMouse() {
     return 0
 }
 
+IsManagedTitle(title) {
+    return title = "RichiSoft Scrcpy" || InStr(title, "RichiSoft Scrcpy | ", true) = 1
+}
+
 RoundWindows() {
     for hwnd in WinGetList("RichiSoft Scrcpy ahk_exe scrcpy.exe") {
         try {
+            if !IsManagedTitle(WinGetTitle("ahk_id " hwnd))
+                continue
             preference := 3
             DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 33, "Int*", &preference, "UInt", 4, "Int")
         } catch {
