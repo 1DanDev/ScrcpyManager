@@ -21,22 +21,6 @@ function Identity($id) {
     return ''
 }
 function IsNetwork($id) { $id -match ':\d+$|_adb-tls-connect\._tcp' }
-function UniqueDevices {
-    $known = [ordered]@{}
-    foreach ($id in @(Devices)) {
-        $serial = Identity $id
-        if (!$serial) {
-            # An unverified identity must never be merged with another device.
-            $known["unverified:$id"] = $id
-            continue
-        }
-        $group = "serial:$serial"
-        if (!$known.Contains($group) -or ((IsNetwork $id) -and !(IsNetwork $known[$group]))) {
-            $known[$group] = $id
-        }
-    }
-    foreach ($id in $known.Values) { $id }
-}
 function Save {
     $profiles[$key] = @{ model=$model; endpoint=$endpoint; fps=$fps; options=@($active); extra=@($extra) }
     $profiles | ConvertTo-Json -Depth 6 | Set-Content "$config.tmp" -Encoding UTF8
@@ -59,8 +43,8 @@ foreach ($p in @($profiles.GetEnumerator())) {
         Write-Warning 'La IP guardada pertenece a otro dispositivo.'
     }
 }
-$ids = @(UniqueDevices)
-if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(UniqueDevices) }
+$ids = @(Devices)
+if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(Devices) }
 if (!$ids.Count) { throw 'No hay telefonos autorizados.' }
 for ($i=0; $i -lt $ids.Count; $i++) {
     $id=$ids[$i]
@@ -69,27 +53,38 @@ for ($i=0; $i -lt $ids.Count; $i++) {
     Write-Host "$($i+1). $name [$transport | $id]"
 }
 $choice = '1'
-if ($ids.Count -gt 1) { $choice=Read-Host 'Selecciona telefono' }
+if ($ids.Count -gt 1) { $choice=Read-Host 'Selecciona telefono y tipo de conexion' }
 if ($choice -notmatch '^\d{1,5}$' -or [int]$choice -lt 1 -or [int]$choice -gt $ids.Count) { throw 'Seleccion invalida' }
 $device=$ids[([int]$choice)-1]
 $key=Identity $device
 if (!$key) { throw 'No se pudo verificar el serial del telefono.' }
 $model=(adb -s $device shell getprop ro.product.model | Out-String).Trim()
+# Preserve last known Wi-Fi address even when using USB.
 $endpoint=''
+if ($profiles.ContainsKey($key)) { $endpoint=[string]$profiles[$key].endpoint }
 if (IsNetwork $device) { $endpoint=$device }
 else {
-    $net=adb -s $device shell ip -4 addr show wlan0 | Out-String
-    if ($net -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/') {
-        $ep=$Matches[1]+':5555'
-        if ((Read-Host "Activar ADB Wi-Fi en red de confianza ($ep)? [S/n]") -ne 'n') {
-            adb -s $device tcpip 5555 | Out-Host
-            Start-Sleep -Seconds 2
-            adb connect $ep | Out-Host
-            if (@(Devices) -contains $ep -and (Identity $ep) -eq $key) { $device=$ep; $endpoint=$ep }
-            else {
-                adb disconnect $ep | Out-Host
-                if (@(Devices) -notcontains $device) { throw 'Conexion fallida. Reconecta USB.' }
-                Write-Warning 'Wi-Fi no disponible. Se usara USB.'
+    # If Wi-Fi already exists for this phone, honor the USB selection.
+    $wifiIds = @(Devices | Where-Object { (IsNetwork $_) -and (Identity $_) -eq $key })
+    if ($wifiIds.Count -gt 0) {
+        if ($wifiIds -contains $endpoint) {
+            # Keep the previously known address.
+        } else { $endpoint=$wifiIds[0] }
+        Write-Host 'Conexion USB seleccionada. Se mantendra el cable.'
+    } else {
+        $net=adb -s $device shell ip -4 addr show wlan0 | Out-String
+        if ($net -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/') {
+            $ep=$Matches[1]+':5555'
+            if ((Read-Host "Cambiar de USB a Wi-Fi en red de confianza ($ep)? [s/N]") -eq 's') {
+                adb -s $device tcpip 5555 | Out-Host
+                Start-Sleep -Seconds 2
+                adb connect $ep | Out-Host
+                if (@(Devices) -contains $ep -and (Identity $ep) -eq $key) { $device=$ep; $endpoint=$ep }
+                else {
+                    adb disconnect $ep | Out-Host
+                    if (@(Devices) -notcontains $device) { throw 'Conexion fallida. Reconecta USB.' }
+                    Write-Warning 'Wi-Fi no disponible. Se usara USB.'
+                }
             }
         }
     }
