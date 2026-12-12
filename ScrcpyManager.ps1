@@ -112,7 +112,41 @@ if ($profiles.ContainsKey($key)) {
 }
 Save
 $session=$null
-$hotkeysStarted=$false
+$hotkeyProcess=$null
+$hotkeyStatus='Pendientes de iniciar'
+$hotkeyLog=''
+function Start-ManagedHotkeys {
+    if ($script:hotkeyProcess -and !$script:hotkeyProcess.HasExited) { return }
+    $ahk=Find-AhkV2
+    if (!$ahk) {
+        $script:hotkeyStatus='AutoHotkey v2 no disponible'
+        return
+    }
+    $path=Join-Path $root 'Hotkeys.ahk'
+    $logDir=Join-Path $env:LOCALAPPDATA 'RichiSoft\ScrcpyManager\logs'
+    try {
+        $null=New-Item -ItemType Directory -Path $logDir -Force
+        $token=[guid]::NewGuid().ToString('N')
+        $ready=Join-Path $logDir "$token.ready"
+        $script:hotkeyLog=Join-Path $logDir "$token.log"
+        $line='/ErrorStdOut "'+$path+'" "'+$ready+'"'
+        $script:hotkeyProcess=Start-Process -FilePath $ahk -ArgumentList $line -RedirectStandardError $script:hotkeyLog -PassThru
+        for ($attempt=0; $attempt -lt 30; $attempt++) {
+            if ($script:hotkeyProcess.HasExited -or (Test-Path -LiteralPath $ready)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (!$script:hotkeyProcess.HasExited -and (Test-Path -LiteralPath $ready)) {
+            $script:hotkeyStatus='Activos (AutoHotkey confirmo inicio)'
+        } else {
+            if (!$script:hotkeyProcess.HasExited) { Stop-Process -InputObject $script:hotkeyProcess -ErrorAction SilentlyContinue }
+            $script:hotkeyProcess=$null
+            $script:hotkeyStatus='Error de inicio de AutoHotkey. Consulta H.'
+        }
+        Remove-Item -LiteralPath $ready -ErrorAction SilentlyContinue
+    } catch {
+        $script:hotkeyStatus='Error: '+$_.Exception.Message
+    }
+}
 function StopSession {
     if ($script:session -and !$script:session.HasExited) {
         if ($script:session.CloseMainWindow()) { $null=$script:session.WaitForExit(2000) }
@@ -129,6 +163,8 @@ try {
         Clear-Host
         Write-Host "RICHISOFT - SCRCPY MANAGER v1.2" -ForegroundColor Cyan
         Write-Host "$model | $device | FPS $fps"
+        if ($hotkeyProcess -and $hotkeyProcess.HasExited) { $hotkeyStatus='AutoHotkey se cerro. Pulsa E para reintentar.' }
+        Write-Host "Hotkeys: $hotkeyStatus" -ForegroundColor Cyan
         if ($session -and !$session.HasExited) { Write-Host 'Sesion activa' -ForegroundColor Green }
         for ($i=0;$i -lt $keys.Count;$i++) {
             $k=$keys[$i]; $mark=if ($active -contains $k) {'X'} else {' '}
@@ -141,16 +177,7 @@ try {
         switch ($op) {
             'E' {
                 StopSession
-                if (!$hotkeysStarted) {
-                    $ahk=Find-AhkV2
-                    $path=Join-Path $root 'Hotkeys.ahk'
-                    if ($ahk) {
-                        try {
-                            Start-Process -FilePath $ahk -ArgumentList ('"'+$path+'"')
-                            $hotkeysStarted=$true
-                        } catch { Write-Warning 'No se pudieron iniciar los hotkeys.' }
-                    } else { Write-Warning 'AutoHotkey v2 no disponible.' }
-                }
+                Start-ManagedHotkeys
                 $argsLine=((Arguments) | ForEach-Object { '"'+$_+'"' }) -join ' '
                 $session=Start-Process (Get-Command scrcpy.exe).Source -ArgumentList $argsLine -PassThru
                 Save
@@ -167,7 +194,15 @@ try {
             }
             'R' { $extra=@() }
             'G' { Save }
-            'H' { Write-Host 'Alt+clic izq: mover | Alt+clic der: tamano | Alt+F: fullscreen | Alt+W: ajustar | Alt+O / Alt+Shift+O: pantalla'; Read-Host 'Enter' }
+            'H' {
+                Write-Host "Hotkeys: $hotkeyStatus"
+                Write-Host 'Alt+arrastrar izq: mover | Alt+arrastrar der: tamano | Alt+F: fullscreen | Alt+W: ajustar'
+                if ($hotkeyLog -and (Test-Path -LiteralPath $hotkeyLog)) {
+                    Write-Host "Registro: $hotkeyLog"
+                    Get-Content -LiteralPath $hotkeyLog -Tail 15
+                }
+                Read-Host 'Enter'
+            }
             'M' { scrcpy --help; Read-Host 'Enter' }
             '+' { adb -s $device shell input keyevent 24 }
             '-' { adb -s $device shell input keyevent 25 }
@@ -186,4 +221,7 @@ try {
             }
         }
     }
-} finally { StopSession }
+} finally {
+    StopSession
+    if ($hotkeyProcess -and !$hotkeyProcess.HasExited) { Stop-Process -InputObject $hotkeyProcess -ErrorAction SilentlyContinue }
+}
