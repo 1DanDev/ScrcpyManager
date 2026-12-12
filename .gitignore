@@ -1,0 +1,4 @@
+config.json
+config.json.tmp
+*.log
+ScrcpyManager-v*.ps1
