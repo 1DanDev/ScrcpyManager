@@ -1,0 +1,171 @@
+# RichiSoft Scrcpy Manager v1.2
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$config = Join-Path $root 'config.json'
+$profiles = @{}
+if (Test-Path $config) {
+    try {
+        $saved = Get-Content $config -Raw | ConvertFrom-Json
+        foreach ($p in $saved.PSObject.Properties) { $profiles[$p.Name] = $p.Value }
+    } catch { throw 'config.json no es valido. Conserva una copia y corrige el archivo.' }
+}
+function Devices {
+    @(adb devices | ForEach-Object { if ($_ -match '^(\S+)\s+device\s*$') { $Matches[1] } })
+}
+function Identity($id) {
+    (adb -s $id shell getprop ro.serialno | Out-String).Trim()
+}
+function IsNetwork($id) { $id -match ':\d+$|_adb-tls-connect\._tcp' }
+function Save {
+    $profiles[$key] = @{ model=$model; endpoint=$endpoint; fps=$fps; options=@($active); extra=@($extra) }
+    $profiles | ConvertTo-Json -Depth 6 | Set-Content "$config.tmp" -Encoding UTF8
+    Move-Item "$config.tmp" $config -Force
+}
+adb start-server
+# Reconnect only known IPv4 endpoints; verify serial before offering them.
+foreach ($p in @($profiles.GetEnumerator())) {
+    $ep = [string]$p.Value.endpoint
+    if ($ep -notmatch '^\d{1,3}(\.\d{1,3}){3}:5555$') { continue }
+    if (@(Devices) -notcontains $ep) {
+        $tcp = New-Object Net.Sockets.TcpClient
+        try {
+            $task = $tcp.ConnectAsync($ep.Split(':')[0],5555)
+            if ($task.Wait(1200) -and $tcp.Connected) { adb connect $ep | Out-Host }
+        } catch {} finally { $tcp.Dispose() }
+    }
+    if (@(Devices) -contains $ep -and (Identity $ep) -ne $p.Key) {
+        adb disconnect $ep | Out-Host
+        Write-Warning 'La IP guardada pertenece a otro dispositivo.'
+    }
+}
+$ids = @(Devices)
+if (!$ids.Count) { Read-Host 'Conecta el telefono USB, autoriza ADB y pulsa Enter'; $ids = @(Devices) }
+if (!$ids.Count) { throw 'No hay telefonos autorizados.' }
+for ($i=0; $i -lt $ids.Count; $i++) {
+    $id=$ids[$i]
+    $name=(adb -s $id shell getprop ro.product.model | Out-String).Trim()
+    Write-Host "$($i+1). $name [$id]"
+}
+$choice = '1'
+if ($ids.Count -gt 1) { $choice=Read-Host 'Selecciona telefono' }
+if ($choice -notmatch '^\d{1,5}$' -or [int]$choice -lt 1 -or [int]$choice -gt $ids.Count) { throw 'Seleccion invalida' }
+$device=$ids[([int]$choice)-1]
+$key=Identity $device
+if (!$key) { throw 'No se pudo verificar el serial del telefono.' }
+$model=(adb -s $device shell getprop ro.product.model | Out-String).Trim()
+$endpoint=''
+if (IsNetwork $device) { $endpoint=$device }
+else {
+    $net=adb -s $device shell ip -4 addr show wlan0 | Out-String
+    if ($net -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/') {
+        $ep=$Matches[1]+':5555'
+        if ((Read-Host "Activar ADB Wi-Fi en red de confianza ($ep)? [S/n]") -ne 'n') {
+            adb -s $device tcpip 5555 | Out-Host
+            Start-Sleep -Seconds 2
+            adb connect $ep | Out-Host
+            if (@(Devices) -contains $ep -and (Identity $ep) -eq $key) { $device=$ep; $endpoint=$ep }
+            else {
+                adb disconnect $ep | Out-Host
+                if (@(Devices) -notcontains $device) { throw 'Conexion fallida. Reconecta USB.' }
+                Write-Warning 'Wi-Fi no disponible. Se usara USB.'
+            }
+        }
+    }
+}
+$options=[ordered]@{
+    '--window-borderless'='Sin bordes'
+    '--no-audio'='Sin audio'
+    '--turn-screen-off'='Apagar pantalla fisica'
+    '--stay-awake'='Mantener activo'
+    '--always-on-top'='Siempre encima'
+    '--fullscreen'='Pantalla completa'
+    '--max-size=1080'='Resolucion maxima 1080'
+    '--max-size=720'='Resolucion maxima 720'
+    '--video-bit-rate=4M'='Bitrate 4 Mbps'
+    '--capture-orientation=90'='Rotar captura'
+    '--show-touches'='Mostrar pulsaciones'
+    '--no-control'='Solo visualizacion'
+}
+$active=@('--window-borderless'); $extra=@(); $fps=60
+if ($profiles.ContainsKey($key)) {
+    $p=$profiles[$key]
+    $active=@($p.options | Where-Object { $options.Contains($_) })
+    $extra=@($p.extra | Where-Object { $_ })
+    if ([int]$p.fps -gt 0) { $fps=[int]$p.fps }
+}
+Save
+$session=$null
+$hotkeysStarted=$false
+function StopSession {
+    if ($script:session -and !$script:session.HasExited) {
+        if ($script:session.CloseMainWindow()) { $null=$script:session.WaitForExit(2000) }
+        if (!$script:session.HasExited) { Stop-Process -InputObject $script:session; $script:session.WaitForExit() }
+    }
+    $script:session=$null
+}
+function Arguments {
+    @('-s',$device,'--window-title=RichiSoft Scrcpy','--shortcut-mod=lalt',"--max-fps=$fps") + @($active) + @($extra)
+}
+$keys=@($options.Keys)
+try {
+    while ($true) {
+        Clear-Host
+        Write-Host "RICHISOFT - SCRCPY MANAGER v1.2" -ForegroundColor Cyan
+        Write-Host "$model | $device | FPS $fps"
+        if ($session -and !$session.HasExited) { Write-Host 'Sesion activa' -ForegroundColor Green }
+        for ($i=0;$i -lt $keys.Count;$i++) {
+            $k=$keys[$i]; $mark=if ($active -contains $k) {'X'} else {' '}
+            Write-Host "$($i+1). [$mark] $($options[$k]) ($k)"
+        }
+        Write-Host 'E Abrir/aplicar | C Cerrar | F FPS | A Argumento | R Limpiar extras'
+        Write-Host 'G Guardar | H Hotkeys | M Manual | + / - Volumen | O / P Pantalla | Q Salir'
+        Write-Host ('scrcpy '+((Arguments) -join ' '))
+        $op=(Read-Host 'Opcion').ToUpper()
+        switch ($op) {
+            'E' {
+                StopSession
+                if (!$hotkeysStarted) {
+                    $ahk=Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe'
+                    $path=Join-Path $root 'Hotkeys.ahk'
+                    try {
+                        if (Test-Path $ahk) { Start-Process $ahk -ArgumentList ('"'+$path+'"') }
+                        else { Start-Process $path }
+                        $hotkeysStarted=$true
+                    } catch { Write-Warning 'AutoHotkey no disponible.' }
+                }
+                $argsLine=((Arguments) | ForEach-Object { '"'+$_+'"' }) -join ' '
+                $session=Start-Process (Get-Command scrcpy.exe).Source -ArgumentList $argsLine -PassThru
+                Save
+            }
+            'C' { StopSession }
+            'F' { $v=Read-Host 'FPS'; if ($v -match '^\d{1,3}$' -and [int]$v -in (1..240)) { $fps=[int]$v } }
+            'A' {
+                Write-Host 'Ejemplos: --window-width=400, --video-codec=h264, --crop=ANCHO:ALTO:X:Y'
+                $v=Read-Host 'Un argumento --opcion=valor (sin comillas)'
+                if ($v -match '^--[\w-]+(?:=[^"\r\n]*)?$' -and $v -notmatch '\\$' -and $v -notmatch '^--(serial|tcpip|select-usb|select-tcpip|window-title|shortcut-mod|max-fps)(=|$)') {
+                    $name=($v -split '=',2)[0]
+                    $extra=@($extra | Where-Object { ($_ -split '=',2)[0] -ne $name }) + $v
+                }
+            }
+            'R' { $extra=@() }
+            'G' { Save }
+            'H' { Write-Host 'Alt+clic izq: mover | Alt+clic der: tamano | Alt+F: fullscreen | Alt+W: ajustar | Alt+O / Alt+Shift+O: pantalla'; Read-Host 'Enter' }
+            'M' { scrcpy --help; Read-Host 'Enter' }
+            '+' { adb -s $device shell input keyevent 24 }
+            '-' { adb -s $device shell input keyevent 25 }
+            'O' { adb -s $device shell input keyevent 223 }
+            'P' { adb -s $device shell input keyevent 224 }
+            'Q' { Save; return }
+            default {
+                if ($op -match '^\d{1,2}$' -and [int]$op -in (1..$keys.Count)) {
+                    $k=$keys[([int]$op)-1]
+                    if ($active -contains $k) { $active=@($active | Where-Object { $_ -ne $k }) }
+                    else {
+                        if ($k -like '--max-size=*') { $active=@($active | Where-Object { $_ -notlike '--max-size=*' }) }
+                        $active+= $k
+                    }
+                }
+            }
+        }
+    }
+} finally { StopSession }
