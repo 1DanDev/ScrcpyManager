@@ -1,4 +1,4 @@
-# RichiSoft — Scrcpy Manager v2.0-preview
+# RichiSoft — Device Manager v2.0-ios-preview
 
 # ScrcpyManager
 RichiSoft - Gestor interactivo de dispositivos Android mediante ADB y scrcpy.
@@ -7,7 +7,23 @@ RichiSoft - Gestor interactivo de dispositivos Android mediante ADB y scrcpy.
 Clona o descarga el repositorio en una carpeta nueva. Ejecuta Iniciar.bat. ADB y scrcpy se instalan mediante winget si faltan. Si se instala alguno, cierra la terminal y vuelve a abrir el lanzador para actualizar PATH. AutoHotkey v2 es opcional: se reutiliza una instalación detectada o se descarga automáticamente la versión estable 2.0 del repositorio oficial de AutoHotkey, en formato ZIP portable, verificando SHA256 contra el digest de GitHub antes de extraer. Si falta el digest o no coincide, se cancela la descarga y el gestor continúa sin hotkeys personalizados. No se prueban versiones antiguas ni se modifican asociaciones de archivos. El ejecutable portable se guarda en `%LOCALAPPDATA%\RichiSoft\ScrcpyManager\AutoHotkey` y se reutiliza en futuras sesiones sin descargarlo de nuevo.
 
 ## Estado de esta rama
-Vista previa experimental para Windows. La rama main conserva v1.2, validada previamente por el usuario. Esta rama requiere pruebas con dos Android fisicos antes de integrarse. No incluye soporte iOS, UxPlay ni Linux.
+Vista previa experimental para Windows. main conserva v1.2 y v2-multidevice conserva la vista previa Android. Esta rama agrega un lanzador modular AirPlay, pendiente de pruebas con iPhone y Android reales. No incluye Linux ni control remoto de iOS.
+
+## Inicio y AirPlay (iOS)
+Ejecuta Iniciar.bat. El menu principal permite abrir Android en otra consola (1) o iniciar el receptor AirPlay (2), sin requerir un Android conectado. Android.bat conserva el flujo anterior y solo prepara dependencias Android cuando se selecciona esa plataforma.
+
+El receptor usa la distribucion de terceros https://github.com/leapbtw/uxplay-windows basada en UxPlay. Se detecta una instalacion existente o se ofrece instalar el paquete leapbtw.uxplay desde winget (MSI WiX, equipo). Se conserva la comprobacion de integridad de winget: ante un fallo no se intenta otra version ni se omite el hash. La instalacion puede requerir permisos de administrador y el proveedor declara que sus binarios no estan firmados. No desactives las protecciones de Windows.
+
+Se crea el nombre RichiSoft-AirPlay-%COMPUTERNAME% en la configuracion de UxPlay solo si no existe una configuracion previa del usuario o del equipo. Si existe, se conserva. Conecta el iPhone y la PC a la misma red privada de confianza; en el iPhone selecciona Centro de control > Duplicar pantalla. Si Windows pide acceso de firewall, permite solo redes privadas. No expongas el receptor a Internet. El estado del menu indica que la aplicacion esta abierta, no que AirPlay se haya conectado. Usa el icono de UxPlay en la bandeja para configurar, reiniciar o cerrar el receptor. Q del menu principal no cierra las otras aplicaciones; Q en Android cierra sus sesiones. Los hotkeys Android se conservan; los de iOS quedan pendientes de identificar y probar su ventana real. AirPlay transmite pantalla y audio, no permite controlar el iPhone.
+
+### Prueba de aceptacion iOS
+1. Ejecutar Iniciar.bat sin Android conectado; seleccionar 2 y aceptar la instalacion si falta.
+2. Comprobar que el icono UxPlay aparece en la bandeja y que el iPhone descubre el receptor en una red privada.
+3. Duplicar pantalla y comprobar video, audio, rotacion y reconexion.
+4. Abrir Android desde la opcion 1 sin cerrar AirPlay; probar hotkeys Android y sesiones simultaneas.
+5. Detener duplicacion desde iPhone y cerrar UxPlay desde la bandeja; comprobar que Android sigue abierto.
+6. Reabrir el gestor y confirmar que detecta UxPlay instalado sin reinstalar y conserva la configuracion previa.
+Resultados: pendientes de prueba en Windows. El nombre personalizado depende de la version instalada y su configuracion.
 
 ## Sesiones multiples
 - D: seleccionar otro Android o cambiar su transporte sin cerrar otros dispositivos. Enter cancela la seleccion.
