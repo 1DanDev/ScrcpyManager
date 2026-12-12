@@ -1,5 +1,13 @@
 # Historial
 
+## 2.0-ios-preview — rama experimental
+- Lanzador Device Manager con modulos Android y AirPlay independientes.
+- Deteccion e instalacion opcional de uxplay-windows por winget con comprobacion de integridad; no se instala al iniciar Android.
+- Nombre de receptor por equipo si no existe configuracion anterior; se respetan configuraciones existentes.
+- Control de AirPlay desde la bandeja; sin control tactil de iOS ni hotkeys iOS todavia.
+- Pendiente de pruebas en Windows con iPhone y Android.
+
+
 ## 2.0-preview — multidevice (rama experimental)
 - D cambia de dispositivo sin cerrar otras sesiones; L lista sesiones activas.
 - Una sesion por serial fisico, con transporte real registrado; E permite cambiar USB/Wi-Fi reiniciando solo esa sesion.
